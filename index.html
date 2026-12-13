@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Truchet 磁磚圖案工作室｜種子生成・旋轉規則・SVG 匯出</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#12100e;color:#f2ede4}
+header,main,footer{max-width:1080px;margin:auto;padding:16px}h1{font-size:clamp(1.4rem,4vw,2.2rem);margin:.2em 0}
+.sub{color:#c4bba8;line-height:1.6}.grid{display:grid;grid-template-columns:1fr;gap:16px}
+@media(min-width:860px){.grid{grid-template-columns:2fr 1fr}}
+.card{background:#1e1b16;border:1px solid #3d362a;border-radius:14px;padding:14px}
+canvas{width:100%;height:auto;display:block;background:#f2ede4;border-radius:10px;cursor:pointer}
+label{display:block;margin:12px 0 4px;color:#ddd3bf;font-size:.92rem}input[type=range]{width:100%}
+select,input[type=number]{width:100%;padding:9px;border-radius:8px;border:1px solid #554a38;background:#171410;color:#fff}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}button{flex:1;padding:10px;border:0;border-radius:9px;background:#c7512c;color:#fff;font-weight:700;cursor:pointer}
+button.alt{background:#3d362a}.val{color:#ffb25e;font-variant-numeric:tabular-nums}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}.stat{background:#171410;border-radius:10px;padding:10px}
+.stat b{display:block;font-size:1.02rem;color:#ffb25e}.stat span{font-size:.8rem;color:#c4bba8}
+footer{color:#a39884;font-size:.85rem;line-height:1.7}.note{font-size:.85rem;color:#b3a98f;line-height:1.6}
+</style>
+</head>
+<body>
+<header><h1>🧩 Truchet 磁磚圖案工作室</h1>
+<p class="sub">一塊不對稱磁磚、隨機旋轉，就能拼出迷宮般的連續曲線。選擇磁磚組與旋轉規則、以種子重現同一圖案，點擊任一磁磚可手動旋轉 90°，完成後匯出 PNG／SVG。</p></header>
+<main><div class="grid">
+<section class="card">
+<canvas id="cv" width="720" height="720" aria-label="Truchet 磁磚圖案，點擊磁磚可旋轉"></canvas>
+<p class="note">點擊磁磚旋轉 90°（Shift+點擊逆時針）。經典弧線組的「連通分析」以圖論計算弧線端點的連通分量：分量越少，曲線越長、越連貫。其他磁磚組的連通數以相同端點模型近似，僅供參考。</p>
+<div class="row"><button id="btnRandom">🎲 隨機種子</button><button id="btnSvg" class="alt">匯出 SVG</button><button id="btnPng" class="alt">匯出 PNG</button></div>
+</section>
+<aside class="card">
+<label for="selSet">磁磚組</label>
+<select id="selSet"><option value="arcs">經典四分之一弧線（Smith）</option><option value="triangles">對角三角形</option><option value="pipes">直線＋彎管</option><option value="dots">四分之一圓點</option><option value="diagonals">對角線迷宮</option></select>
+<label>格線大小 <span class="val" id="valSize"></span></label>
+<input type="range" id="rngSize" min="4" max="40" step="1" value="14">
+<label for="numSeed">隨機種子（相同種子＝相同圖案）</label>
+<input type="number" id="numSeed" value="42">
+<label for="selRule">旋轉規則</label>
+<select id="selRule"><option value="random">完全隨機</option><option value="checker">棋盤交錯</option><option value="wave">正弦波浪</option><option value="radial">放射狀（依角度）</option><option value="mirror">四象限鏡像對稱</option><option value="rows">逐列遞增</option></select>
+<label for="selPalette">配色</label>
+<select id="selPalette"><option value="0">陶土與奶油</option><option value="1">墨與紙</option><option value="2">海軍藍與金</option><option value="3">森林</option><option value="4">糖果</option></select>
+<label>線寬 <span class="val" id="valLine"></span></label>
+<input type="range" id="rngLine" min="4" max="40" value="18">
+<h3>圖案統計</h3><div class="stats">
+<div class="stat"><b id="stTiles">—</b><span>磁磚總數</span></div>
+<div class="stat"><b id="stHist">—</b><span>四種旋轉的分布</span></div>
+<div class="stat"><b id="stComp">—</b><span>弧線連通分量數</span></div>
+<div class="stat"><b id="stLoops">—</b><span>封閉迴圈數（估計）</span></div>
+</div>
+<p class="note">Truchet 磁磚由 Sébastien Truchet 於 1704 年提出，Smith 於 1987 年加入弧線版本；簡單規則產生複雜圖案，是生成藝術的經典範例。</p>
+</aside></div></main>
+<footer>免責聲明：本站為教育與藝術生成用途；連通／迴圈統計以邊中點端點模型計算，屬近似分析。所有運算皆在本機瀏覽器完成，不上傳任何資料。</footer>
+<script>
+"use strict";
+/* ---------- core logic (pure, testable) ---------- */
+function mulberry32(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;
+ let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;
+ return((t^t>>>14)>>>0)/4294967296;};}
+const SETS=["arcs","triangles","pipes","dots","diagonals"];
+const PALETTES=[["#f2ede4","#c7512c","#2e4a62"],["#f7f3ea","#1c1c1c","#8a8a8a"],
+ ["#10243e","#e8b64c","#f2ede4"],["#eef3e4","#2d6a4f","#95d5b2"],
+ ["#fff0f5","#ef476f","#118ab2"]];
+function rotationFor(rule,x,y,n,rng){
+ switch(rule){
+  case"checker":return(x+y)%2?1:0;
+  case"wave":return((Math.round(Math.sin(x*0.7)+Math.cos(y*0.7))+4)%4);
+  case"radial":{const ang=Math.atan2(y-(n-1)/2,x-(n-1)/2);
+   return((Math.round(ang/(Math.PI/2))%4)+4)%4;}
+  case"rows":return(x+y)%4;
+  case"mirror":return Math.floor(rng()*4); /* base quadrant; mirrored afterwards */
+  default:return Math.floor(rng()*4);}}
+function generateGrid(n,seed,rule){
+ const rng=mulberry32(seed),grid=[];
+ for(let y=0;y<n;y++){const row=[];
+  for(let x=0;x<n;x++)row.push(rotationFor(rule,x,y,n,rng));
+  grid.push(row);}
+ if(rule==="mirror")applyMirror(grid);
+ return grid;}
+function applyMirror(grid){const n=grid.length;
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+  const sx=Math.min(x,n-1-x),sy=Math.min(y,n-1-y);let r=grid[sy][sx];
+  if(x!==sx)r=(r+ (y===sy?1:2))%4; /* reflect rotation handedness approx. */
+  if(x===sx&&y!==sy)r=(r+3)%4;
+  grid[y][x]=r;}
+ return grid;}
+function rotateTile(grid,x,y,dir){grid[y][x]=((grid[y][x]+(dir||1))%4+4)%4;return grid[y][x];}
+function histogram(grid){const h=[0,0,0,0];
+ grid.forEach(row=>row.forEach(r=>h[r]++));return h;}
+/* Arc endpoint model: each tile joins edge midpoints in two pairs.
+   rot 0: N-W & S-E ; rot 1: N-E & S-W ; rot 2 = rot 0 ; rot 3 = rot 1
+   (quarter arcs have 180-degree symmetry). Union-find over edge-midpoint nodes. */
+function analyzeConnections(grid){
+ const n=grid.length,id=(x,y,side)=>((y*n+x)*4+side); /* side 0=N 1=E 2=S 3=W */
+ const parent=new Map();
+ const find=a=>{if(!parent.has(a))parent.set(a,a);
+  let r=a;while(parent.get(r)!==r)r=parent.get(r);
+  while(parent.get(a)!==r){const nxt=parent.get(a);parent.set(a,r);a=nxt;}return r;};
+ const union=(a,b)=>{const ra=find(a),rb=find(b);if(ra!==rb)parent.set(ra,rb);};
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+  const pairs=grid[y][x]%2===0?[[0,3],[2,1]]:[[0,1],[2,3]];
+  pairs.forEach(([s1,s2])=>union(id(x,y,s1),id(x,y,s2)));
+  if(x+1<n)union(id(x,y,1),id(x+1,y,3));
+  if(y+1<n)union(id(x,y,2),id(x,y+1,0));}
+ const roots=new Set();parent.forEach((_,k)=>roots.add(find(k)));
+ /* closed loops: components touching no border edge-midpoint */
+ const borderRoots=new Set();
+ for(let i=0;i<n;i++){borderRoots.add(find(id(i,0,0)));borderRoots.add(find(id(i,n-1,2)));
+  borderRoots.add(find(id(0,i,3)));borderRoots.add(find(id(n-1,i,1)));}
+ let loops=0;roots.forEach(r=>{if(!borderRoots.has(r))loops++;});
+ return{components:roots.size,loops,nodes:parent.size};}
+/* geometry of one tile in unit square, rotated r*90deg about centre.
+   Returns list of primitives: {kind:'arc',cx,cy,rad,a0,a1} |
+   {kind:'poly',pts} | {kind:'line',pts} | {kind:'circle',cx,cy,rad} */
+function rotPt(p,r){let[x,y]=p;for(let i=0;i<r;i++){const t=x;x=1-y;y=t;}return[x,y];}
+function tilePrimitives(set,rot){
+ const R=p=>rotPt(p,rot);
+ switch(set){
+  case"triangles":return[{kind:"poly",pts:[[0,0],[1,0],[0,1]].map(R)}];
+  case"dots":return[{kind:"circle",c:R([0,0]),rad:0.5},{kind:"circle",c:R([1,1]),rad:0.5}];
+  case"diagonals":return[{kind:"line",pts:[[0,1],[1,0]].map(R)}];
+  case"pipes":return rot%2===0
+    ?[{kind:"line",pts:[[0.5,0],[0.5,1]]},{kind:"line",pts:[[0,0.5],[1,0.5]]}]
+    :[{kind:"arc",c:[0,0],rad:0.5,a0:0,a1:Math.PI/2},
+      {kind:"arc",c:[1,1],rad:0.5,a0:Math.PI,a1:3*Math.PI/2}];
+  default: /* arcs: quarter circles centred on opposite corners */
+   return rot%2===0
+    ?[{kind:"arc",c:[0,0],rad:0.5,a0:0,a1:Math.PI/2},
+      {kind:"arc",c:[1,1],rad:0.5,a0:Math.PI,a1:3*Math.PI/2}]
+    :[{kind:"arc",c:[1,0],rad:0.5,a0:Math.PI/2,a1:Math.PI},
+      {kind:"arc",c:[0,1],rad:0.5,a0:3*Math.PI/2,a1:2*Math.PI}];}}
+function buildSVG(grid,set,palette,lineFrac){
+ const n=grid.length,size=800,cell=size/n,pal=PALETTES[palette]||PALETTES[0];
+ const lw=(lineFrac||0.18)*cell;
+ let s='<svg xmlns="http://www.w3.org/2000/svg" width="'+size+'" height="'+size+
+  '" viewBox="0 0 '+size+' '+size+'"><rect width="100%" height="100%" fill="'+pal[0]+'"/>';
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+  const ox=x*cell,oy=y*cell;
+  tilePrimitives(set,grid[y][x]).forEach(pr=>{
+   if(pr.kind==="arc"){const cx=ox+pr.c[0]*cell,cy=oy+pr.c[1]*cell,r=pr.rad*cell;
+    const x1=cx+r*Math.cos(pr.a0),y1=cy+r*Math.sin(pr.a0),
+          x2=cx+r*Math.cos(pr.a1),y2=cy+r*Math.sin(pr.a1);
+    s+='<path d="M'+x1.toFixed(1)+' '+y1.toFixed(1)+' A'+r.toFixed(1)+' '+r.toFixed(1)+
+     ' 0 0 1 '+x2.toFixed(1)+' '+y2.toFixed(1)+'" fill="none" stroke="'+pal[1]+
+     '" stroke-width="'+lw.toFixed(1)+'"/>';}
+   else if(pr.kind==="poly"){s+='<polygon points="'+
+    pr.pts.map(p=>(ox+p[0]*cell).toFixed(1)+","+(oy+p[1]*cell).toFixed(1)).join(" ")+
+    '" fill="'+pal[1]+'"/>';}
+   else if(pr.kind==="circle"){s+='<circle cx="'+(ox+pr.c[0]*cell)+'" cy="'+
+    (oy+pr.c[1]*cell)+'" r="'+(pr.rad*cell)+'" fill="'+pal[1]+'"/>';}
+   else{s+='<line x1="'+(ox+pr.pts[0][0]*cell)+'" y1="'+(oy+pr.pts[0][1]*cell)+
+    '" x2="'+(ox+pr.pts[1][0]*cell)+'" y2="'+(oy+pr.pts[1][1]*cell)+
+    '" stroke="'+pal[1]+'" stroke-width="'+lw.toFixed(1)+'"/>';}});}
+ return s+"</svg>";}
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const cv=$("cv");let ctx=null;try{ctx=cv&&cv.getContext?cv.getContext("2d"):null;}catch(e){ctx=null;}
+let grid=[];
+function regenerate(){const n=+$("rngSize").value;
+ $("valSize").textContent=n+" × "+n;
+ grid=generateGrid(n,+$("numSeed").value||0,$("selRule").value);draw();}
+function draw(){
+ const n=grid.length,pal=PALETTES[+$("selPalette").value];
+ $("valLine").textContent=$("rngLine").value+"%";
+ const h=histogram(grid),an=analyzeConnections(grid);
+ $("stTiles").textContent=n*n;$("stHist").textContent=h.join(" / ");
+ $("stComp").textContent=an.components;$("stLoops").textContent=an.loops;
+ if(!ctx)return;
+ const cell=cv.width/n,lw=+$("rngLine").value/100*cell;
+ ctx.fillStyle=pal[0];ctx.fillRect(0,0,cv.width,cv.height);
+ ctx.strokeStyle=pal[1];ctx.fillStyle=pal[1];ctx.lineWidth=lw;ctx.lineCap="butt";
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+  const ox=x*cell,oy=y*cell;
+  /* subtle checker tint for triangle/dot sets */
+  if((x+y)%2===0&&($("selSet").value==="triangles"||$("selSet").value==="dots")){
+   ctx.fillStyle=pal[2];ctx.globalAlpha=0.18;ctx.fillRect(ox,oy,cell,cell);
+   ctx.globalAlpha=1;ctx.fillStyle=pal[1];}
+  tilePrimitives($("selSet").value,grid[y][x]).forEach(pr=>{
+   ctx.beginPath();
+   if(pr.kind==="arc")ctx.arc(ox+pr.c[0]*cell,oy+pr.c[1]*cell,pr.rad*cell,pr.a0,pr.a1);
+   else if(pr.kind==="circle")ctx.arc(ox+pr.c[0]*cell,oy+pr.c[1]*cell,pr.rad*cell,0,7);
+   else pr.pts.forEach((p,i)=>i?ctx.lineTo(ox+p[0]*cell,oy+p[1]*cell)
+                                 :ctx.moveTo(ox+p[0]*cell,oy+p[1]*cell));
+   if(pr.kind==="poly"||pr.kind==="circle")ctx.fill();else ctx.stroke();});}}
+function download(name,href){const a=document.createElement("a");a.href=href;a.download=name;a.click();}
+["rngSize","numSeed","selRule"].forEach(id=>{$(id).addEventListener("input",regenerate);
+ $(id).addEventListener("change",regenerate);});
+["selSet","selPalette","rngLine"].forEach(id=>{$(id).addEventListener("input",draw);
+ $(id).addEventListener("change",draw);});
+$("btnRandom").addEventListener("click",()=>{
+ $("numSeed").value=Math.floor(Math.random()*1000000);regenerate();});
+$("btnSvg").addEventListener("click",()=>{
+ const svg=buildSVG(grid,$("selSet").value,+$("selPalette").value,+$("rngLine").value/100);
+ if(window.URL&&URL.createObjectURL)download("truchet.svg",
+  URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"})));});
+$("btnPng").addEventListener("click",()=>{if(cv&&cv.toDataURL)
+ download("truchet.png",cv.toDataURL("image/png"));});
+if(cv&&cv.addEventListener)cv.addEventListener("click",e=>{
+ const rect=cv.getBoundingClientRect?cv.getBoundingClientRect():{left:0,top:0,width:cv.width,height:cv.height};
+ const n=grid.length;
+ const x=Math.floor((e.clientX-rect.left)/rect.width*n),
+       y=Math.floor((e.clientY-rect.top)/rect.height*n);
+ if(x>=0&&x<n&&y>=0&&y<n){rotateTile(grid,x,y,e.shiftKey?-1:1);draw();}});
+regenerate();
+window.__app={mulberry32,SETS,PALETTES,rotationFor,generateGrid,applyMirror,
+ rotateTile,histogram,analyzeConnections,rotPt,tilePrimitives,buildSVG,
+ getGrid:()=>grid};
+</script>
+</body>
+</html>
